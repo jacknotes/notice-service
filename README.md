@@ -122,7 +122,7 @@ docker compose -f docker-compose.quickstart.yml pull \
 #    CREATE USER 'notice'@'%' IDENTIFIED BY 'notice123';
 #    GRANT ALL ON notice_service.* TO 'notice'@'%';
 
-# 2. 启动后端（自动建表 + 创建默认管理员 admin/admin123）
+# 2. 启动后端（自动建表 + 创建默认管理员 admin/Admin@123）
 export DB_HOST=127.0.0.1 DB_PORT=3306 DB_USER=notice DB_PASSWORD=notice123 DB_NAME=notice_service
 export JWT_SECRET=your-secret ENCRYPT_KEY=0123456789abcdef0123456789abcdef
 go run ./cmd/server
@@ -232,7 +232,7 @@ docker compose up -d
 #    /api/health 可用于健康检查（主动摘除故障实例，DB 不可达时返回 503）
 ```
 
-> 首次启动自动创建默认管理员：`admin` / `admin123`，请尽快修改。
+> 首次启动自动创建默认管理员：`admin` / `Admin@123`，请尽快修改。
 
 ### 国内网络 / 无法访问 Docker Hub 时
 
@@ -410,7 +410,7 @@ location = /index.html { add_header Cache-Control "no-cache"; }
 | `ENCRYPT_KEY`                                                 | 随机生成                                                    | 渠道配置 AES 密钥（多实例必须一致）                                                           |
 | `PORT`                                                        | 8080                                                    | HTTP 端口                                                                        |
 | `INSTANCE_ID`                                                 | 自动 UUID                                                 | 实例标识（租约锁所有权）                                                                   |
-| `ADMIN_USER` / `ADMIN_PASS`                                   | admin / admin123                                        | 默认管理员（首启创建）                                                                    |
+| `ADMIN_USER` / `ADMIN_PASS`                                   | admin / Admin@123                                       | 默认管理员（首启创建）                                                                    |
 | `QUEUE_WORKERS`                                               | 4                                                       | 每实例发送 worker 数                                                                 |
 | `QUEUE_POLL_MS`                                               | 1000                                                    | 队列认领轮询间隔（毫秒）                                                                   |
 | `QUEUE_MAX_ATTEMPTS`                                          | 3                                                       | 队列级最大尝试次数（含首次）                                                                 |

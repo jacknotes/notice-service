@@ -368,6 +368,10 @@ func TestLoadFileMissingFallsBackToDefaults(t *testing.T) {
 	if cfg.DBHost != "127.0.0.1" || cfg.Port != "8080" || cfg.QueueWorkers != 4 {
 		t.Errorf("missing file should fall back to defaults, got %s:%s workers=%d", cfg.DBHost, cfg.Port, cfg.QueueWorkers)
 	}
+	// 默认管理员口令统一为 Admin@123（首次建号用；admin 已存在时不生效）
+	if cfg.AdminPass != "Admin@123" {
+		t.Errorf("AdminPass default = %q, want Admin@123", cfg.AdminPass)
+	}
 }
 
 // clearEnv 清空会影响配置解析的环境变量，保证测试与宿主 shell 环境隔离。

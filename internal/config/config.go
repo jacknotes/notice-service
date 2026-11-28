@@ -276,7 +276,7 @@ func loadFromPath(path string) *Config {
 		Port:                    firstNonEmpty(os.Getenv("PORT"), f.Server.Port, "8080"),
 		InstanceID:              getEnv("INSTANCE_ID", uuid.NewString()),
 		AdminUser:               firstNonEmpty(os.Getenv("ADMIN_USER"), f.Admin.User, "admin"),
-		AdminPass:               firstNonEmpty(os.Getenv("ADMIN_PASS"), f.Admin.Pass, "admin123"),
+		AdminPass:               firstNonEmpty(os.Getenv("ADMIN_PASS"), f.Admin.Pass, "Admin@123"),
 
 		QueueWorkers:          clampInt("QUEUE_WORKERS", firstInt("QUEUE_WORKERS", f.Queue.Workers, 4), 1, 64),
 		QueuePollMS:           clampInt("QUEUE_POLL_MS", firstInt("QUEUE_POLL_MS", f.Queue.PollMS, 1000), 50, 60000),
