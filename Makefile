@@ -8,7 +8,7 @@ PORT   := 8080
 GO_ENV := GOCACHE=$(CURDIR)/.dev/go-cache GOMODCACHE=$(CURDIR)/.dev/gomodcache GOPATH=/tmp/dsh-gopath
 
 .PHONY: help deps build run dev dev-backend prod-backend test vet fmt swagger frontend-install frontend-build frontend-dev \
-        docker-build docker-up docker-down docker-logs db-clean db-start db-stop db-status clean
+        docker-build docker-up docker-down docker-logs db-clean db-start db-stop db-status clean clean-deps clean-all
 
 help: ## 显示所有命令
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-18s\033[0m %s\n", $$1, $$2}'
@@ -141,5 +141,33 @@ db-clean: ## 清空真实库与测试库数据（危险：会删除所有数据�
 		echo "已取消"; \
 	fi
 
-clean: ## 清理构建产物（含生成的 Swagger 文档）
-	rm -rf $(BIN) $(WEB)/dist $(WEB)/node_modules docs/swagger
+# 跨平台删除：GNU make 在 Windows 上用的是 cmd.exe 而非 SHELL，`rm -rf` 不可用，
+# 故按平台分派（cmd 的 del/f 不报错，rmdir/s 对不存在目录静默）。
+ifeq ($(OS),Windows_NT)
+RM_DIR = if exist "$(subst /,\,$1)" rmdir /s /q "$(subst /,\,$1)"
+RM_FILE = if exist "$(subst /,\,$1)" del /f /q "$(subst /,\,$1)"
+else
+RM_DIR = rm -rf $1
+RM_FILE = rm -f $1
+endif
+
+clean: ## 清理构建产物与可再生缓存（保留依赖与数据，无需联网重下）
+	$(call RM_FILE,$(BIN))
+	$(call RM_FILE,$(BIN).exe)
+	$(call RM_FILE,$(BIN).exe~)
+	$(call RM_DIR,$(CURDIR)/.dev/go-cache)
+	$(call RM_DIR,$(CURDIR)/.dev/npm-cache)
+	$(call RM_DIR,$(CURDIR)/.dev/pw/test-results)
+	$(call RM_DIR,$(CURDIR)/test-results/shots)
+	$(call RM_DIR,$(WEB)/dist)
+	@echo "已清理构建产物与缓存（保留 web/node_modules、.dev/gomodcache、.dev/mysql-data）"
+
+clean-deps: clean ## 额外删除依赖与构建产物（下次构建需联网重下）
+	$(call RM_DIR,$(CURDIR)/.dev/gomodcache)
+	$(call RM_DIR,$(WEB)/node_modules)
+	$(call RM_DIR,$(CURDIR)/docs/swagger)
+	@echo "已清理依赖缓存；docs/swagger 为 git 跟踪文件，请勿提交其删除（make swagger 可重新生成）"
+
+clean-all: clean-deps ## 额外删除本地 MariaDB 数据（危险：本地库数据全部丢失）
+	$(call RM_DIR,$(CURDIR)/.dev/mysql-data)
+	@echo "已删除本地数据库数据；make db-start 会重新初始化空库"

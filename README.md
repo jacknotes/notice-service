@@ -199,8 +199,19 @@ make db-status    # 查看运行状态（端口/socket/Uptime）
 
 ```bash
 make db-clean FORCE=1   # 危险：清空 notice_service 与 notice_service_test 全部数据
-make clean              # 删除 .dev/notice-service、web/dist、web/node_modules、docs/swagger
+make clean              # 清理构建产物与可再生缓存（推荐；保留依赖与数据库数据）
+make clean-deps         # 额外删除 web/node_modules、.dev/gomodcache、docs/swagger（需联网重下）
+make clean-all          # 额外删除 .dev/mysql-data（危险：本地库数据全部丢失）
 ```
+
+三个层级依次包含前一个：`clean` ⊂ `clean-deps` ⊂ `clean-all`。日常用 `make clean` 即可，
+它回收 `.dev/go-cache`（Go 构建缓存，通常数百 MB）、`.dev/npm-cache`、`web/dist`、
+后端二进制与测试截图，**不会**动 `node_modules`、Go 模块缓存和数据库，因此清理后无需联网即可继续构建。
+
+> `make clean-deps` 会删除 `docs/swagger`，但该目录是 **git 跟踪文件**（`docs.go` / `swagger.json` /
+> `swagger.yaml`），删除后工作区会变脏，请勿提交，用 `make swagger` 可重新生成。
+>
+> 若后端服务正在运行，其二进制被占用会提示 `Access is denied.` 并跳过——先停止服务再清理即可。
 
 ## Docker 部署（多实例高可用）
 
