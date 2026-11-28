@@ -70,10 +70,10 @@
   mix-blend-mode: normal;
 }
 
-/* --- Selection on light -------------------------------------------------- */
+/* --- Selection on light ---------------------------------------------------
+   同 index.css：只染底色，不写死文字色（深色 tooltip 内选定也不失对比度） */
 [data-theme='light'] ::selection {
   background: rgba(99, 102, 241, 0.2);
-  color: #1e1b4b;
 }
 
 /* --- Glass card: less blur, more solid white ----------------------------- */

@@ -74,8 +74,11 @@ body::after {
 
 #app { position: relative; z-index: var(--z-base); min-height: 100vh; }
 
-/* --- Selection / focus --------------------------------------------------- */
-::selection { background: rgba(99, 102, 241, 0.35); color: #fff; }
+/* --- Selection / focus ----------------------------------------------------
+   只染底色、不写死文字色：选定文字继承元素自身颜色（color 不声明时浏览器
+   保留原色），任何底面上（深色 tooltip、浅色标签胶囊等）对比度与未选中一致，
+   不会出现「白字浮在浅底 / 深字浮在深底」的看不清问题。 */
+::selection { background: rgba(99, 102, 241, 0.35); }
 
 :focus-visible {
   outline: 2px solid var(--indigo-400);
