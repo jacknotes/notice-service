@@ -2,6 +2,7 @@ package repository
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"time"
 
@@ -20,7 +21,7 @@ func (r *SendJobRepo) CountPending() (int64, error) {
 }
 
 const sendJobCols = `id, task_id, log_id, trigger_type, trigger_by, trigger_ip, vars_json, status, claimed_by, claimed_at, attempts,
-	next_retry_at, last_error, created_at, updated_at, sent_at, dedupe_key`
+	next_retry_at, last_error, done_targets, created_at, updated_at, sent_at, dedupe_key`
 
 // Create 落库入队。dedupe_key 非空且重复时幂等：返回已存在行的 id（不新增行）。
 func (r *SendJobRepo) Create(j *model.SendJob) error {
@@ -39,13 +40,13 @@ func (r *SendJobRepo) Create(j *model.SendJob) error {
 
 func (r *SendJobRepo) GetByID(id int64) (*model.SendJob, error) {
 	j := &model.SendJob{}
-	var vars, claimedBy, lastError, dedupe sql.NullString
+	var vars, claimedBy, lastError, dedupe, doneTargets sql.NullString
 	var logID sql.NullInt64
 	var claimedAt, nextRetry, sentAt sql.NullTime
 	var createdAt, updatedAt time.Time
 	err := r.db.QueryRow("SELECT "+sendJobCols+" FROM send_jobs WHERE id=?", id).Scan(
 		&j.ID, &j.TaskID, &logID, &j.TriggerType, &j.TriggerBy, &j.TriggerIP, &vars, &j.Status, &claimedBy, &claimedAt, &j.Attempts,
-		&nextRetry, &lastError, &createdAt, &updatedAt, &sentAt, &dedupe)
+		&nextRetry, &lastError, &doneTargets, &createdAt, &updatedAt, &sentAt, &dedupe)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -56,6 +57,7 @@ func (r *SendJobRepo) GetByID(id int64) (*model.SendJob, error) {
 	j.VarsJSON = vars.String
 	j.ClaimedBy = claimedBy.String
 	j.LastError = lastError.String
+	j.DoneTargets = doneTargets.String
 	j.DedupeKey = dedupe.String
 	if claimedAt.Valid {
 		j.ClaimedAt = &claimedAt.Time
@@ -124,6 +126,67 @@ func (r *SendJobRepo) RenewClaim(id int64, instanceID string) error {
 		`UPDATE send_jobs SET claimed_at=NOW() WHERE id=? AND status='claimed' AND claimed_by=?`,
 		id, instanceID)
 	return err
+}
+
+// AddDoneTargets 把本次尝试中已成功发送的目标（"c:<id>" / "e:<id>:<addr>"）合并进
+// done_targets：current 为 job 当前值（认领时读出），在 Go 侧合并去重后整体写回。
+// 仅当 job 仍被 instanceID 持有时生效（CAS）——认领期内只有本实例会写 done_targets，
+// 无并发写者；认领被接管后本实例的写回自然失效。返回是否仍然持有该 job。
+func (r *SendJobRepo) AddDoneTargets(id int64, instanceID, current string, targets []string) (bool, error) {
+	if len(targets) == 0 {
+		return true, nil
+	}
+	res, err := r.db.Exec(
+		`UPDATE send_jobs SET done_targets=? WHERE id=? AND status='claimed' AND claimed_by=?`,
+		targetsJSON(mergeTargets(current, targets)), id, instanceID)
+	if err != nil {
+		return false, err
+	}
+	if n, _ := res.RowsAffected(); n != 1 {
+		return false, nil // 认领已被接管或 job 已完成
+	}
+	return true, nil
+}
+
+// mergeTargets 合并已有成功目标与本次新增（去重，保持原顺序在前）。
+func mergeTargets(current string, add []string) []string {
+	seen := map[string]bool{}
+	var out []string
+	if current != "" {
+		var cur []string
+		if err := json.Unmarshal([]byte(current), &cur); err == nil {
+			out = cur
+			for _, k := range cur {
+				seen[k] = true
+			}
+		}
+	}
+	for _, t := range add {
+		if !seen[t] {
+			seen[t] = true
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+// targetsJSON 序列化目标列表为 JSON 数组（目标键由服务层保证不重复）。
+func targetsJSON(targets []string) string {
+	b, _ := json.Marshal(targets)
+	return string(b)
+}
+
+// DoneTargets 解析 job 的 done_targets；损坏数据按空处理（与 vars_json 的
+// 容错方向不同：丢失成功记录只会多一次发送尝试，不会丢通知）。
+func (r *SendJobRepo) DoneTargets(j *model.SendJob) []string {
+	if j.DoneTargets == "" {
+		return nil
+	}
+	var out []string
+	if err := json.Unmarshal([]byte(j.DoneTargets), &out); err != nil {
+		return nil
+	}
+	return out
 }
 
 // MarkDone 完成 job（CAS：仅当仍被 instanceID 持有时生效）。认领被接管或已

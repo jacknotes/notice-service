@@ -2,6 +2,7 @@ package service
 
 import (
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"testing"
 	"time"
@@ -67,6 +68,25 @@ func seedServiceTaskFull(t *testing.T, db *sql.DB, uid, chID, tplID int64, recei
 	res, err := db.Exec(
 		"INSERT INTO tasks (user_id, name, channel_id, template_id, trigger_type, receivers, variables, api_key, enabled) VALUES (?, 't', ?, ?, 'api', ?, ?, ?, 1)",
 		uid, chID, tplID, receiversJSON, variablesJSON, apiKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, _ := res.LastInsertId()
+	t.Cleanup(func() { db.Exec("DELETE FROM tasks WHERE id=?", id) })
+	return id
+}
+
+// seedServiceTaskMultiChannels 建多渠道任务（channel_ids JSON 生效，用于渠道粒度重试测试）。
+func seedServiceTaskMultiChannels(t *testing.T, db *sql.DB, uid int64, chIDs []int64, tplID int64, receiversJSON string) int64 {
+	t.Helper()
+	cids, err := json.Marshal(chIDs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	apiKey := fmt.Sprintf("key-%d", time.Now().UnixNano())
+	res, err := db.Exec(
+		"INSERT INTO tasks (user_id, name, channel_id, channel_ids, template_id, trigger_type, receivers, variables, api_key, enabled) VALUES (?, 't', ?, ?, ?, 'api', ?, 'null', ?, 1)",
+		uid, chIDs[0], string(cids), tplID, receiversJSON, apiKey)
 	if err != nil {
 		t.Fatal(err)
 	}

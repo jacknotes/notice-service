@@ -299,7 +299,18 @@ func (q *QueueService) process(j *model.SendJob) {
 	// Attempt 为本次尝试序号（j.Attempts 是已失败次数：首次=0，重试1次后=1，…），
 	// 供 SendTask 写入日志 retry_count。
 	tr := Trigger{Type: j.TriggerType, By: j.TriggerBy, IP: j.TriggerIP, Attempt: j.Attempts}
-	if err := q.ns.SendTask(j.TaskID, vars, tr); err != nil {
+	// 重试时跳过已成功目标（done_targets）：只重发上次失败的渠道/接收人，
+	// 已成功渠道不重复推送。SendTask 返回本次成功的目标，与已有记录合并持久化。
+	skip := targetSet(q.jobRepo.DoneTargets(j))
+	done, err := q.ns.SendTask(j.TaskID, vars, tr, skip)
+	if err != nil {
+		// 先合并持久化本次成功目标再标记失败：即使 MarkFailed 后被接管，
+		// 下次重试（本实例或其它实例）都能看到最新进度，不会重复发送成功渠道。
+		if len(done) > 0 {
+			if _, aerr := q.jobRepo.AddDoneTargets(j.ID, q.instanceID, j.DoneTargets, done); aerr != nil {
+				log.Printf("queue: add done targets job %d: %v", j.ID, aerr)
+			}
+		}
 		_, _ = q.jobRepo.MarkFailed(j.ID, q.instanceID, err.Error(), q.cfg.MaxAttempts, q.cfg.RetryBackoff)
 		return
 	}
@@ -314,6 +325,18 @@ func (q *QueueService) process(j *model.SendJob) {
 	}
 	now := time.Now()
 	_ = q.taskRepo.SetLastRunAt(j.TaskID, now)
+}
+
+// targetSet 把目标键列表转成集合（SendTask 按 O(1) 查表跳过已成功目标）。
+func targetSet(keys []string) map[string]bool {
+	if len(keys) == 0 {
+		return nil
+	}
+	m := make(map[string]bool, len(keys))
+	for _, k := range keys {
+		m[k] = true
+	}
+	return m
 }
 
 // recoverLoop 周期性把认领超时（认领实例崩溃）的 job 放回 pending 供接管。

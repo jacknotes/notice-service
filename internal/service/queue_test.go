@@ -462,3 +462,157 @@ func TestRetryCountWrittenToLogs(t *testing.T) {
 		}
 	}
 }
+
+// selFailChan 仅对指定接收地址失败（其余成功），模拟「部分渠道/地址失败」；
+// 同时按地址记录发送次数供断言（IM 渠道地址为空串）。
+type selFailChan struct {
+	mu       sync.Mutex
+	failAddr string
+	times    int // 对 failAddr 的前 times 次发送失败
+	count    map[string]int
+}
+
+func newSelFailChan(failAddr string, times int) *selFailChan {
+	return &selFailChan{failAddr: failAddr, times: times, count: map[string]int{}}
+}
+
+func (s *selFailChan) Type() string                           { return "queue-selfail" }
+func (s *selFailChan) ValidateConfig(map[string]string) error { return nil }
+func (s *selFailChan) TestConnection(map[string]string) error { return nil }
+func (s *selFailChan) Send(_ *channel.Message, r *channel.Receiver) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.count[r.Address]++
+	if r.Address == s.failAddr && s.times > 0 {
+		s.times--
+		return errBoom
+	}
+	return nil
+}
+
+func (s *selFailChan) sends(addr string) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.count[addr]
+}
+
+// TestRetrySkipsSucceededChannels 渠道粒度重试：多渠道任务部分失败后，
+// 重试只发送失败的渠道，已成功渠道不重复推送（回归：整体重发 bug）。
+func TestRetrySkipsSucceededChannels(t *testing.T) {
+	db := testDB(t)
+	if _, err := db.Exec("DELETE FROM send_jobs"); err != nil {
+		t.Fatal(err)
+	}
+	ns := NewNotificationService(db, nil)
+	okA := &countingChan{}                // ch-a 永远成功，记录次数
+	failCh := newSelFailChan("", 1)       // ch-b 首次失败（IM 地址为空串），之后成功
+	ns.Instancer = func(c *model.Channel) (channel.Channel, error) {
+		if c.Name == "ch-b" {
+			return failCh, nil
+		}
+		return okA, nil
+	}
+	q := NewQueueService(db, ns, queueCfg(), "test-inst")
+
+	uid := seedServiceUser(t, db)
+	chA := seedServiceChannelType(t, db, uid, "wechat")
+	chB := seedServiceChannelType(t, db, uid, "dingtalk")
+	// 渠道名决定 Instancer 的分流
+	if _, err := db.Exec("UPDATE channels SET name='ch-a' WHERE id=?", chA); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("UPDATE channels SET name='ch-b' WHERE id=?", chB); err != nil {
+		t.Fatal(err)
+	}
+	tplID := seedServiceTemplate(t, db, uid)
+	tkID := seedServiceTaskMultiChannels(t, db, uid, []int64{chA, chB}, tplID, `[]`)
+
+	q.Start()
+	defer q.Stop()
+	jobID, err := q.Enqueue(tkID, nil, "", Trigger{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 等待最终完成（首次 ch-b 失败 → 重试 1 次 → 全部成功）
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if got := jobStatus(t, q, jobID); got == "done" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("job should eventually succeed, status=%s", jobStatus(t, q, jobID))
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	// ch-a 首次就成功：只能收到 1 次（重试不得重发）
+	if n := okA.sends; n != 1 {
+		t.Errorf("ch-a should be sent exactly once (no duplicate on retry), got %d", n)
+	}
+	// ch-b 首次失败、重试成功：共 2 次
+	if n := failCh.sends(""); n != 2 {
+		t.Errorf("ch-b should be sent exactly twice (fail then retry success), got %d", n)
+	}
+
+	// 日志留痕：ch-a 1 条 success；ch-b 1 条 failed + 1 条 success
+	var nA, nBFail, nBSucc int
+	if err := db.QueryRow(
+		"SELECT COUNT(*) FROM task_logs WHERE task_id=? AND channel_id=? AND status='success'", tkID, chA).Scan(&nA); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRow(
+		"SELECT COUNT(*) FROM task_logs WHERE task_id=? AND channel_id=? AND status='failed'", tkID, chB).Scan(&nBFail); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRow(
+		"SELECT COUNT(*) FROM task_logs WHERE task_id=? AND channel_id=? AND status='success'", tkID, chB).Scan(&nBSucc); err != nil {
+		t.Fatal(err)
+	}
+	if nA != 1 || nBFail != 1 || nBSucc != 1 {
+		t.Errorf("task_logs mismatch: chA success=%d, chB failed=%d success=%d", nA, nBFail, nBSucc)
+	}
+}
+
+// TestRetrySkipsSucceededEmailReceivers 邮件渠道按接收地址粒度重试：
+// 部分地址失败后，重试只发失败的地址，已成功地址不重复收信。
+func TestRetrySkipsSucceededEmailReceivers(t *testing.T) {
+	db := testDB(t)
+	if _, err := db.Exec("DELETE FROM send_jobs"); err != nil {
+		t.Fatal(err)
+	}
+	ns := NewNotificationService(db, nil)
+	failCh := newSelFailChan("b@x.com", 1) // b@x.com 首次失败
+	ns.Instancer = func(c *model.Channel) (channel.Channel, error) { return failCh, nil }
+	q := NewQueueService(db, ns, queueCfg(), "test-inst")
+
+	uid := seedServiceUser(t, db)
+	chID := seedServiceChannelType(t, db, uid, "email")
+	tplID := seedServiceTemplate(t, db, uid)
+	tkID := seedServiceTaskMultiChannels(t, db, uid, []int64{chID}, tplID, `["a@x.com","b@x.com"]`)
+
+	q.Start()
+	defer q.Stop()
+	jobID, err := q.Enqueue(tkID, nil, "", Trigger{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if got := jobStatus(t, q, jobID); got == "done" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("job should eventually succeed, status=%s", jobStatus(t, q, jobID))
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	// a@x.com 首次即成功：只能收到 1 次；b@x.com 失败后重试成功：共 2 次
+	if n := failCh.sends("a@x.com"); n != 1 {
+		t.Errorf("a@x.com should receive exactly once, got %d", n)
+	}
+	if n := failCh.sends("b@x.com"); n != 2 {
+		t.Errorf("b@x.com should receive exactly twice (fail then retry), got %d", n)
+	}
+}

@@ -124,6 +124,9 @@ type SendJob struct {
 	Attempts    int        `json:"attempts"`
 	NextRetryAt *time.Time `json:"-"`
 	LastError   string     `json:"-"`
+	// DoneTargets 已成功发送的目标（"c:<channel_id>" / "e:<channel_id>:<addr>"），
+	// 队列重试时跳过这些目标，只重发失败的渠道/接收人。
+	DoneTargets string     `json:"-"`
 	CreatedAt   time.Time  `json:"created_at"`
 	UpdatedAt   time.Time  `json:"updated_at"`
 	SentAt      *time.Time `json:"-"`

@@ -38,7 +38,7 @@ func TestEmailRealSMTP(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := fx.ns.SendTask(fx.taskID, map[string]string{}, service.Trigger{}); err != nil {
+	if _, err := fx.ns.SendTask(fx.taskID, map[string]string{}, service.Trigger{}, nil); err != nil {
 		t.Fatalf("真实发信失败: %v", err)
 	}
 	t.Logf("✅ 真实邮件已发送：%s:%s，发件人 %s → 收件人 %s（标题：%s），请检查收件箱", host, port, from, to, fx.subject)
